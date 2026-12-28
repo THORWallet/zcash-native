@@ -18,7 +18,7 @@ use zcash_protocol::consensus::NetworkType;
 use zcash_protocol::memo::MemoBytes;
 use zcash_protocol::value::Zatoshis;
 use zcash_protocol::{PoolType, TxId};
-use pepper_sync::wallet::WalletTransaction;
+use zl_common::wallet::TransactionRecord;
 use pepper_sync::keys::transparent::TransparentScope;
 use pepper_sync::wallet::OutputInterface;
 use zl_common::status::ConfirmationStatus;
@@ -666,7 +666,7 @@ pub async fn poll(alias: String) -> WalletResult<Poll> {
         for coin in wallet
             .wallet_transactions
             .values()
-            .flat_map(|transaction| transaction.transparent_coins())
+            .flat_map(|transaction| transaction.transparent_outputs())
             .filter(|coin| matches!(coin.key_id().scope(), TransparentScope::Refund))
         {
             if let Some(spender) = coin.spending_transaction() {
@@ -1101,9 +1101,11 @@ pub async fn broadcast_transfer(alias: String, txid: String) -> WalletResult<Str
         };
         match indexer.send_transaction(raw, BROADCAST_TIMEOUT).await {
             Ok(_) => {}
-            Err(status) if already_known(status.message()) => {}
-            Err(status) => {
-                return Err(format!("broadcast of {id} failed: {}", status.message()));
+            Err(err) => {
+                let status = zl_netutils::Status::from(err);
+                if !already_known(status.message()) {
+                    return Err(format!("broadcast of {id} failed: {}", status.message()));
+                }
             }
         }
         let mut wallet = slot.client.wallet().write().await;
@@ -1128,7 +1130,7 @@ fn already_known(message: &str) -> bool {
 }
 
 /// The wallet's unsent transactions that `txid` spends transparent outputs of.
-fn unsent_parents(transactions: &HashMap<TxId, WalletTransaction>, txid: TxId) -> Vec<TxId> {
+fn unsent_parents(transactions: &HashMap<TxId, TransactionRecord>, txid: TxId) -> Vec<TxId> {
     let mut parents = Vec::new();
     let Some(bundle) = transactions
         .get(&txid)
@@ -1136,7 +1138,7 @@ fn unsent_parents(transactions: &HashMap<TxId, WalletTransaction>, txid: TxId) -
     else {
         return parents;
     };
-    for input in &bundle.vin {
+    for input in bundle.vin() {
         let parent = TxId::from_bytes(*input.prevout().hash());
         let unsent = transactions
             .get(&parent)
@@ -1474,7 +1476,7 @@ mod key_at_rest_tests {
     /// Whether the wallet file contains account 0's Orchard spending key.
     fn file_holds_spending_key(dir: &std::path::Path, phrase: &str) -> bool {
         let usk = spending_key(&CHAIN, phrase).expect("usk");
-        let secret = usk.orchard().to_bytes();
+        let secret = usk.orchard().expect("orchard spending key").to_bytes();
         let file = std::fs::read(dir.join("zingo-wallet.dat")).expect("wallet file");
         file.windows(secret.len()).any(|window| window == secret)
     }

@@ -821,6 +821,7 @@ dependencies = [
  "zingolib",
  "zip32",
  "zl-common",
+ "zl-netutils",
 ]
 
 [[package]]
